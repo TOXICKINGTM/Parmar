@@ -15,10 +15,8 @@ const DATA_DIR = path.join(__dirname, 'data');
 const LOCAL_BATCHES_FILE = path.join(DATA_DIR, 'batches.json');
 const LOCAL_LIBRARY_FILE = path.join(DATA_DIR, 'library.json');
 
-const VD_BATCHES_URL =
-  process.env.VD_BATCHES_URL || 'https://lbhub8978.github.io/batches/vd.json';
-const VD_FOLDER_API =
-  process.env.VD_FOLDER_API || 'https://lbhubrwa.vercel.app/api/vd';
+const PARMAR_BATCHES_URL =
+  process.env.PARMAR_BATCHES_URL || 'https://lbhub8978.github.io/batches/parmar.json';
 const LB_BACKENDS = (
   process.env.LB_BACKEND_URLS ||
   'https://lb-backend-ef81fa5a5e0c.herokuapp.com,https://lbhubackend.vercel.app'
@@ -60,6 +58,9 @@ function readLibrary() {
   const empty = {
     courses: {},
     folders: {},
+    parmarSubjects: {},
+    parmarTopics: {},
+    parmarLectures: {},
     classes: {},
     pdfs: {},
     keys: { activeDeviceId: '', verifiedKeys: {}, verifiedDevices: {} },
@@ -74,6 +75,16 @@ function readLibrary() {
     const normalized = {
       courses: parsed?.courses && typeof parsed.courses === 'object' ? parsed.courses : {},
       folders: parsed?.folders && typeof parsed.folders === 'object' ? parsed.folders : {},
+      parmarSubjects:
+        parsed?.parmarSubjects && typeof parsed.parmarSubjects === 'object'
+          ? parsed.parmarSubjects
+          : {},
+      parmarTopics:
+        parsed?.parmarTopics && typeof parsed.parmarTopics === 'object' ? parsed.parmarTopics : {},
+      parmarLectures:
+        parsed?.parmarLectures && typeof parsed.parmarLectures === 'object'
+          ? parsed.parmarLectures
+          : {},
       classes: parsed?.classes && typeof parsed.classes === 'object' ? parsed.classes : {},
       pdfs: parsed?.pdfs && typeof parsed.pdfs === 'object' ? parsed.pdfs : {},
       keys: {
@@ -189,13 +200,21 @@ function hasPlayableMedia(item) {
     item.youtube_id,
     item.yt_id,
     item.pdf_link,
+    item.pdf_link2,
     item.pdfUrl,
     item.pdf_url,
   ];
   if (strFields.some((v) => typeof v === 'string' && v.trim().length > 0)) return true;
   if (Array.isArray(item.qualities) && item.qualities.some((q) => q && q.url)) return true;
   if (Array.isArray(item.mp4Recordings) && item.mp4Recordings.length > 0) return true;
-  if (item.download_links && typeof item.download_links === 'object' && Object.keys(item.download_links).length > 0) return true;
+  if (
+    item.download_links &&
+    typeof item.download_links === 'object' &&
+    !Array.isArray(item.download_links) &&
+    Object.keys(item.download_links).length > 0
+  ) {
+    return true;
+  }
   if (Array.isArray(item.class_pdfs) && item.class_pdfs.some((p) => p && p.url)) return true;
   return false;
 }
@@ -289,6 +308,14 @@ function invalidateVerifiedDevice(lib, badDeviceId) {
   }
 }
 
+function getRequestDeviceId(req, library) {
+  return (
+    String(req.headers['x-device-id'] || req.query.device_id || '').trim() ||
+    library?.keys?.activeDeviceId ||
+    'device-parmar-l2r'
+  );
+}
+
 async function fetchBackendWithVerifiedSession(apiPath, clientDeviceId, library) {
   const candidates = [];
   if (clientDeviceId) candidates.push(clientDeviceId);
@@ -371,8 +398,8 @@ app.get('/favicon.ico', (_req, res) =>
   res.redirect(302, 'https://i.ibb.co/GfN6H9cB/IMG-20261128-091909-354.jpg')
 );
 
-// 1. Vidyagram Batches List (local data/batches.json first, saves upstream permanently)
-app.get(['/api/batches', '/api/vd/batches'], async (req, res) => {
+// 1. Parmar Batches List (local data/batches.json first, saves upstream permanently)
+app.get(['/api/batches', '/api/parmar/batches', '/api/vd/batches'], async (req, res) => {
   try {
     const force = req.query.refresh === '1';
     const library = readLibrary();
@@ -383,7 +410,7 @@ app.get(['/api/batches', '/api/vd/batches'], async (req, res) => {
 
     let rawBatches = !force ? readBatchesFile() : null;
     if (!rawBatches) {
-      const resp = await fetchJsonWithTimeout(VD_BATCHES_URL, {
+      const resp = await fetchJsonWithTimeout(PARMAR_BATCHES_URL, {
         headers: { Accept: 'application/json' },
       });
       if (resp.ok && Array.isArray(resp.json)) {
@@ -396,7 +423,7 @@ app.get(['/api/batches', '/api/vd/batches'], async (req, res) => {
 
     const items = normalizeBatchRows([...customRows, ...rawBatches]);
     if (!items.length) {
-      return res.status(502).json({ success: false, error: 'Failed to load Vidyagram batches' });
+      return res.status(502).json({ success: false, error: 'Failed to load Parmar batches' });
     }
     res.setHeader('cache-control', 'no-store');
     return res.json({ success: true, data: items });
@@ -406,145 +433,191 @@ app.get(['/api/batches', '/api/vd/batches'], async (req, res) => {
   }
 });
 
-// 2. Vidyagram Folder / Subjects / Classes / PDFs (checks saved data/library.json first, saves on load)
-app.get('/api/vd', async (req, res) => {
+// 2. Parmar Subjects (checks saved data/library.json first, saves permanently on load)
+app.get('/api/parmar/subjects', async (req, res) => {
   try {
-    const courseId = String(req.query.course_id || '').trim();
+    const courseId = String(req.query.course_id || req.query.courseid || '').trim();
     if (!courseId) {
-      return res.status(400).json({ state: 400, msg: 'Missing course_id' });
+      return res.status(400).json({ status: 400, error: 'Missing course_id' });
     }
     const force = req.query.refresh === '1';
-    let pathArr = [];
-    if (req.query.path) {
-      try {
-        const parsed = JSON.parse(String(req.query.path));
-        if (Array.isArray(parsed)) pathArr = parsed.map(String);
-      } catch {
-        pathArr = [String(req.query.path)];
-      }
-    }
-    const pathKey = JSON.stringify(pathArr);
-    const folderKey = `${courseId}::${pathKey}`;
     const library = readLibrary();
 
-    // Custom local course definition
-    const customCourse = library.courses && library.courses[courseId];
-    if (customCourse && customCourse.foldersByPath) {
-      const node = customCourse.foldersByPath[pathKey] || { folders: [], classes: [], pdfs: [] };
+    if (!force && Array.isArray(library.parmarSubjects[courseId])) {
       res.setHeader('cache-control', 'no-store');
-      return res.json({ state: 200, data: node, _cached: true });
+      return res.json({ status: 200, data: library.parmarSubjects[courseId], _cached: true });
     }
 
-    let payload = !force && library.folders[folderKey] ? library.folders[folderKey] : null;
-    if (!payload) {
-      const params = new URLSearchParams({ course_id: courseId });
-      if (pathArr.length) params.set('path', pathKey);
-      const resp = await fetchJsonWithTimeout(
-        `${VD_FOLDER_API}?${params.toString()}`,
-        {
-          headers: {
-            Accept: 'application/json',
-            'User-Agent': 'Mozilla/5.0',
-            Referer: 'https://lbhubrwa.vercel.app/vd',
-          },
-        },
-        20000
-      );
-      if (!resp.json) {
-        if (library.folders[folderKey]) {
-          payload = library.folders[folderKey];
-        } else {
-          return res.status(resp.status || 502).json({ error: 'Invalid folder response' });
-        }
-      } else if (resp.ok) {
-        payload = resp.json;
-        const toStore = structuredClone(payload);
-        mutateLibrary((lib) => {
-          lib.folders[folderKey] = toStore;
-          const node = toStore && toStore.data ? toStore.data : toStore;
-          if (node && Array.isArray(node.classes)) {
-            for (const c of node.classes) {
-              if (!c || typeof c !== 'object') continue;
-              const cid = String(c.classId || c._id || c.courseClassId || '').trim();
-              if (cid && hasPlayableMedia(c)) {
-                const cleanClass = { ...sanitizeSharedRecord(c), savedAt: new Date().toISOString() };
-                lib.classes[`${courseId}::${cid}`] = cleanClass;
-                lib.classes[cid] = cleanClass;
-              }
-              for (const p of Array.isArray(c.classPdf) ? c.classPdf : []) {
-                const pid = p && String(p.id || p._id || '').trim();
-                const pUrl = p ? extractPdfUrl(p) : '';
-                if (pid && /^https?:\/\//i.test(pUrl)) {
-                  const cleanPdf = { ...sanitizeSharedRecord(p), savedAt: new Date().toISOString() };
-                  lib.pdfs[`${courseId}::${pid}`] = cleanPdf;
-                  lib.pdfs[pid] = cleanPdf;
-                }
-              }
-            }
-          }
-          if (node && Array.isArray(node.pdfs)) {
-            for (const p of node.pdfs) {
-              const pid = p && String(p.id || p._id || '').trim();
-              const pUrl = p ? extractPdfUrl(p) : '';
-              if (pid && /^https?:\/\//i.test(pUrl)) {
-                const cleanPdf = { ...sanitizeSharedRecord(p), savedAt: new Date().toISOString() };
-                lib.pdfs[`${courseId}::${pid}`] = cleanPdf;
-                lib.pdfs[pid] = cleanPdf;
-              }
-            }
-          }
-        });
-      } else {
-        res.setHeader('cache-control', 'no-store');
-        return res.status(resp.status).json(resp.json);
-      }
-    }
-
-    // Clone & enrich classes/pdfs with any permanently saved media links from library.json
-    const enriched = structuredClone(payload);
-    const d = enriched && enriched.data ? enriched.data : enriched;
-    if (d && Array.isArray(d.classes)) {
-      d.classes = d.classes.map((c) => {
-        if (!c || typeof c !== 'object') return c;
-        const cid = String(c.classId || c._id || c.courseClassId || '').trim();
-        const savedClass = library.classes[`${courseId}::${cid}`] || library.classes[cid];
-        const enrichedPdfs = Array.isArray(c.classPdf)
-          ? c.classPdf.map((p) => {
-              const pid = p && String(p.id || p._id || '').trim();
-              const savedPdf = library.pdfs[`${courseId}::${pid}`] || library.pdfs[pid];
-              const pdfUrl = savedPdf ? extractPdfUrl(savedPdf) : '';
-              return /^https?:\/\//i.test(pdfUrl) ? { ...p, url: pdfUrl } : p;
-            })
-          : c.classPdf;
-        if (savedClass && hasPlayableMedia(savedClass)) {
-          return {
-            ...c,
-            localMedia: savedClass,
-            classPdf: enrichedPdfs,
-          };
-        }
-        return { ...c, classPdf: enrichedPdfs };
-      });
-    }
-    if (d && Array.isArray(d.pdfs)) {
-      d.pdfs = d.pdfs.map((p) => {
-        const pid = p && String(p.id || p._id || '').trim();
-        const savedPdf = library.pdfs[`${courseId}::${pid}`] || library.pdfs[pid];
-        const pdfUrl = savedPdf ? extractPdfUrl(savedPdf) : '';
-        return /^https?:\/\//i.test(pdfUrl) ? { ...p, url: pdfUrl } : p;
-      });
-    }
-
+    const devId = getRequestDeviceId(req, library);
+    const qs = new URLSearchParams({ courseid: courseId, start: '-1' });
+    const resp = await fetchBackend(`/api/parmar/allsubjectfrmlivecourseclass?${qs.toString()}`, {
+      headers: { Accept: 'application/json', 'x-device-id': devId },
+    });
     res.setHeader('cache-control', 'no-store');
-    return res.json(enriched);
+    if (resp.status === 511) {
+      return res.status(511).json({ error: 'unauthorized access', needsKey: true });
+    }
+    if (!resp.json) {
+      if (Array.isArray(library.parmarSubjects[courseId])) {
+        return res.json({ status: 200, data: library.parmarSubjects[courseId], _cached: true });
+      }
+      return res.status(resp.status || 502).json({ error: 'Invalid subjects response' });
+    }
+    const data = decryptPayload(resp.json);
+    const list = Array.isArray(data?.data) ? data.data : Array.isArray(data) ? data : [];
+    if (resp.ok && Array.isArray(list)) {
+      mutateLibrary((lib) => {
+        lib.parmarSubjects[courseId] = sanitizeSharedRecord(list);
+      });
+    }
+    return res.status(resp.status).json({ status: 200, data: list });
   } catch (err) {
-    console.error('Folder API error:', err);
-    return res.status(502).json({ error: 'Failed to load folder content' });
+    console.error('Parmar subjects error:', err);
+    return res.status(502).json({ error: 'Failed to load Parmar subjects' });
   }
 });
 
-// 3. Key Status / Generate / Verify (persists verified key & session in data/library.json)
-app.get('/api/vd/key/status', async (req, res) => {
+// 3. Parmar Topics / Chapters
+app.get('/api/parmar/topics', async (req, res) => {
+  try {
+    const courseId = String(req.query.course_id || req.query.courseid || '').trim();
+    const subjectId = String(req.query.subject_id || req.query.subjectid || '').trim();
+    if (!courseId || !subjectId) {
+      return res.status(400).json({ status: 400, error: 'Missing course_id or subject_id' });
+    }
+    const force = req.query.refresh === '1';
+    const cacheKey = `${courseId}::${subjectId}`;
+    const library = readLibrary();
+
+    if (!force && Array.isArray(library.parmarTopics[cacheKey])) {
+      res.setHeader('cache-control', 'no-store');
+      return res.json({ status: 200, data: library.parmarTopics[cacheKey], _cached: true });
+    }
+
+    const devId = getRequestDeviceId(req, library);
+    const qs = new URLSearchParams({ courseid: courseId, subjectid: subjectId, start: '-1' });
+    const resp = await fetchBackend(`/api/parmar/alltopicfrmlivecourseclass?${qs.toString()}`, {
+      headers: { Accept: 'application/json', 'x-device-id': devId },
+    });
+    res.setHeader('cache-control', 'no-store');
+    if (resp.status === 511) {
+      return res.status(511).json({ error: 'unauthorized access', needsKey: true });
+    }
+    if (!resp.json) {
+      if (Array.isArray(library.parmarTopics[cacheKey])) {
+        return res.json({ status: 200, data: library.parmarTopics[cacheKey], _cached: true });
+      }
+      return res.status(resp.status || 502).json({ error: 'Invalid topics response' });
+    }
+    const data = decryptPayload(resp.json);
+    const list = Array.isArray(data?.data) ? data.data : Array.isArray(data) ? data : [];
+    if (resp.ok && Array.isArray(list)) {
+      mutateLibrary((lib) => {
+        lib.parmarTopics[cacheKey] = sanitizeSharedRecord(list);
+      });
+    }
+    return res.status(resp.status).json({ status: 200, data: list });
+  } catch (err) {
+    console.error('Parmar topics error:', err);
+    return res.status(502).json({ error: 'Failed to load Parmar topics' });
+  }
+});
+
+// 4. Parmar Lectures & PDFs inside a Topic
+app.get('/api/parmar/lectures', async (req, res) => {
+  try {
+    const courseId = String(req.query.course_id || req.query.courseid || '').trim();
+    const subjectId = String(req.query.subject_id || req.query.subjectid || '').trim();
+    const topicId = String(req.query.topic_id || req.query.topicid || '').trim();
+    const conceptId = String(req.query.concept_id || req.query.conceptid || '0').trim();
+    if (!courseId || !subjectId || !topicId) {
+      return res.status(400).json({ status: 400, error: 'Missing course_id, subject_id, or topic_id' });
+    }
+    const force = req.query.refresh === '1';
+    const cacheKey = `${courseId}::${subjectId}::${topicId}::${conceptId}`;
+    const library = readLibrary();
+
+    let list = !force && Array.isArray(library.parmarLectures[cacheKey])
+      ? library.parmarLectures[cacheKey]
+      : null;
+
+    if (!list) {
+      const devId = getRequestDeviceId(req, library);
+      const qs = new URLSearchParams({
+        courseid: courseId,
+        subjectid: subjectId,
+        topicid: topicId,
+        conceptid: conceptId,
+        start: '-1',
+      });
+      let resp = await fetchBackend(
+        `/api/parmar/livecourseclassbycoursesubtopconceptapiv3?${qs.toString()}`,
+        { headers: { Accept: 'application/json', 'x-device-id': devId } }
+      );
+      if (resp.status === 511) {
+        return res.status(511).json({ error: 'unauthorized access', needsKey: true });
+      }
+      let data = resp.json ? decryptPayload(resp.json) : null;
+      let fetchedList = Array.isArray(data?.data) ? data.data : Array.isArray(data) ? data : [];
+
+      if ((!resp.ok || !fetchedList.length) && resp.status !== 511) {
+        qs.set('start', '0');
+        const fallbackResp = await fetchBackend(
+          `/api/parmar/livecourseclassbycoursesubtopconceptapiv3?${qs.toString()}`,
+          { headers: { Accept: 'application/json', 'x-device-id': devId } }
+        );
+        if (fallbackResp.ok && fallbackResp.json) {
+          const fallbackData = decryptPayload(fallbackResp.json);
+          const fallbackList = Array.isArray(fallbackData?.data)
+            ? fallbackData.data
+            : Array.isArray(fallbackData)
+            ? fallbackData
+            : [];
+          if (fallbackList.length) {
+            resp = fallbackResp;
+            fetchedList = fallbackList;
+          }
+        }
+      }
+
+      if (!resp.json) {
+        if (Array.isArray(library.parmarLectures[cacheKey])) {
+          list = library.parmarLectures[cacheKey];
+        } else {
+          return res.status(resp.status || 502).json({ error: 'Invalid lectures response' });
+        }
+      } else if (resp.ok) {
+        list = fetchedList;
+        const cleanList = sanitizeSharedRecord(list);
+        mutateLibrary((lib) => {
+          lib.parmarLectures[cacheKey] = cleanList;
+        });
+      } else {
+        res.setHeader('cache-control', 'no-store');
+        return res.status(resp.status).json(data || { error: 'Failed to load lectures' });
+      }
+    }
+
+    const enriched = (Array.isArray(list) ? list : []).map((item) => {
+      if (!item || typeof item !== 'object') return item;
+      const vid = String(item.id || item.lectureid || '').trim();
+      const savedClass = library.classes[`${courseId}::${vid}`] || library.classes[vid];
+      if (savedClass && hasPlayableMedia(savedClass)) {
+        return { ...item, localMedia: savedClass };
+      }
+      return item;
+    });
+
+    res.setHeader('cache-control', 'no-store');
+    return res.json({ status: 200, data: enriched });
+  } catch (err) {
+    console.error('Parmar lectures error:', err);
+    return res.status(502).json({ error: 'Failed to load Parmar lectures' });
+  }
+});
+
+// 5. Key Status / Generate / Verify (persists verified key & session in data/library.json)
+app.get(['/api/parmar/key/status', '/api/vd/key/status'], async (req, res) => {
   try {
     const deviceId = String(req.query.device_id || req.headers['x-device-id'] || '').trim();
     const library = readLibrary();
@@ -576,7 +649,7 @@ app.get('/api/vd/key/status', async (req, res) => {
   }
 });
 
-app.get('/api/vd/key/generate', async (req, res) => {
+app.get(['/api/parmar/key/generate', '/api/vd/key/generate'], async (req, res) => {
   try {
     const deviceId = String(req.query.device_id || req.headers['x-device-id'] || '').trim();
     if (!deviceId) return res.status(400).json({ error: 'Missing device_id' });
@@ -595,7 +668,7 @@ app.get('/api/vd/key/generate', async (req, res) => {
   }
 });
 
-app.post('/api/vd/key/verify', async (req, res) => {
+app.post(['/api/parmar/key/verify', '/api/vd/key/verify'], async (req, res) => {
   try {
     const deviceId = String(req.body?.device_id || req.headers['x-device-id'] || '').trim();
     const apiKey = String(req.body?.api_key || '').trim();
@@ -636,25 +709,36 @@ app.post('/api/vd/key/verify', async (req, res) => {
   }
 });
 
-// 4. Class Video Details & PDF Details (checks saved JSON first; uses verified session & saves permanently)
-app.get('/api/vd/:courseId/classes/:classId', async (req, res) => {
+// 6. Parmar Video & PDF Details (checks saved JSON first; uses verified session & saves permanently)
+app.get('/api/parmar/:courseId/videos/:videoId', async (req, res) => {
   try {
-    const { courseId, classId } = req.params;
+    const { courseId, videoId } = req.params;
     const force = req.query.refresh === '1';
-    const cacheKey = `${courseId}::${classId}`;
+    const ytflag = String(req.query.ytflag || '0').trim();
+    const folderWise = String(req.query.folder_wise_course || '0').trim();
+    const expectedTitle = String(req.query.expected_title || '').trim();
+    const cacheKey = `${courseId}::${videoId}`;
     const library = readLibrary();
 
     if (!force) {
-      const saved = library.classes[cacheKey] || library.classes[classId];
+      const saved = library.classes[cacheKey] || library.classes[videoId];
       if (saved && hasPlayableMedia(saved)) {
         res.setHeader('cache-control', 'no-store');
         return res.json({ data: saved, _cached: true });
       }
     }
 
+    const qs = new URLSearchParams({
+      course_id: courseId,
+      video_id: videoId,
+      ytflag,
+      folder_wise_course: folderWise,
+    });
+    if (expectedTitle) qs.set('expected_title', expectedTitle);
+
     const deviceId = String(req.headers['x-device-id'] || req.query.device_id || '').trim();
     const resp = await fetchBackendWithVerifiedSession(
-      `/api/vd/${encodeURIComponent(courseId)}/classes/${encodeURIComponent(classId)}`,
+      `/api/parmar/video-details?${qs.toString()}`,
       deviceId,
       library
     );
@@ -663,7 +747,7 @@ app.get('/api/vd/:courseId/classes/:classId', async (req, res) => {
       return res.status(511).json({ error: 'unauthorized access', needsKey: true });
     }
     if (!resp.json) {
-      return res.status(resp.status || 502).json({ error: 'Invalid class response' });
+      return res.status(resp.status || 502).json({ error: 'Invalid video details response' });
     }
     const data = decryptPayload(resp.json);
     const item = extractClassMediaItem(data);
@@ -671,72 +755,19 @@ app.get('/api/vd/:courseId/classes/:classId', async (req, res) => {
       const record = { ...sanitizeSharedRecord(item), savedAt: new Date().toISOString() };
       await mutateLibrary((lib) => {
         lib.classes[cacheKey] = record;
-        lib.classes[classId] = record;
-        const attached = [
-          ...(Array.isArray(record.classPdf) ? record.classPdf : []),
-          ...(Array.isArray(record.class_pdfs) ? record.class_pdfs : []),
-        ];
-        for (const p of attached) {
-          const pid = p && String(p.id || p._id || '').trim();
-          const pUrl = p ? extractPdfUrl(p) : '';
-          if (pid && /^https?:\/\//i.test(pUrl)) {
-            const pdfRecord = { ...p, savedAt: record.savedAt };
-            lib.pdfs[`${courseId}::${pid}`] = pdfRecord;
-            lib.pdfs[pid] = pdfRecord;
-          }
+        lib.classes[videoId] = record;
+        const pdfUrl = extractPdfUrl(record);
+        if (/^https?:\/\//i.test(pdfUrl)) {
+          const pdfRecord = { ...record, url: pdfUrl, savedAt: record.savedAt };
+          lib.pdfs[cacheKey] = pdfRecord;
+          lib.pdfs[videoId] = pdfRecord;
         }
       });
     }
     return res.status(resp.status).json(data);
   } catch (err) {
-    console.error('Class details error:', err);
-    return res.status(502).json({ error: 'Failed to load class details' });
-  }
-});
-
-app.get('/api/vd/:courseId/pdfs/:pdfId', async (req, res) => {
-  try {
-    const { courseId, pdfId } = req.params;
-    const force = req.query.refresh === '1';
-    const cacheKey = `${courseId}::${pdfId}`;
-    const library = readLibrary();
-
-    if (!force) {
-      const saved = library.pdfs[cacheKey] || library.pdfs[pdfId];
-      const savedUrl = saved ? extractPdfUrl(saved) : '';
-      if (/^https?:\/\//i.test(savedUrl)) {
-        res.setHeader('cache-control', 'no-store');
-        return res.json({ data: saved, _cached: true });
-      }
-    }
-
-    const deviceId = String(req.headers['x-device-id'] || req.query.device_id || '').trim();
-    const resp = await fetchBackendWithVerifiedSession(
-      `/api/vd/${encodeURIComponent(courseId)}/pdfs/${encodeURIComponent(pdfId)}`,
-      deviceId,
-      library
-    );
-    res.setHeader('cache-control', 'no-store');
-    if (!resp || resp.status === 511) {
-      return res.status(511).json({ error: 'unauthorized access', needsKey: true });
-    }
-    if (!resp.json) {
-      return res.status(resp.status || 502).json({ error: 'Invalid PDF response' });
-    }
-    const data = decryptPayload(resp.json);
-    const item = extractClassMediaItem(data);
-    const pdfUrl = item ? extractPdfUrl(item) : '';
-    if (resp.ok && item && /^https?:\/\//i.test(pdfUrl)) {
-      const record = { ...sanitizeSharedRecord(item), savedAt: new Date().toISOString() };
-      await mutateLibrary((lib) => {
-        lib.pdfs[cacheKey] = record;
-        lib.pdfs[pdfId] = record;
-      });
-    }
-    return res.status(resp.status).json(data);
-  } catch (err) {
-    console.error('PDF details error:', err);
-    return res.status(502).json({ error: 'Failed to load PDF details' });
+    console.error('Parmar video details error:', err);
+    return res.status(502).json({ error: 'Failed to load lecture details' });
   }
 });
 
@@ -761,8 +792,8 @@ function isBinarySegmentUrl(u) {
   return /\.(ts|m4s|mp4|m4v|webm|mov|mkv|aac|mp3|pdf|png|jpg|jpeg|webp|gif|key)(\?|#|$)/i.test(u);
 }
 
-// 5. Media & PDF Proxy (handles Referer/no-Referer CDNs, redirects, & m3u8 rewriting)
-app.get('/api/vd/proxy', async (req, res) => {
+// 7. Media & PDF Proxy (handles Referer/no-Referer CDNs, redirects, & m3u8 rewriting)
+app.get(['/api/parmar/proxy', '/api/vd/proxy'], async (req, res) => {
   const rawTarget = String(req.query.url || '').trim();
   const target = unwrapWorkerUrl(rawTarget);
   if (!/^https?:\/\//i.test(target)) {
@@ -805,15 +836,15 @@ app.get('/api/vd/proxy', async (req, res) => {
         ? [
             '',
             'https://appx-play.akamai.net.in/',
+            'https://parmaracademy.in/',
             'https://lbhubrwa.vercel.app/',
             'https://hranker.com/',
-            'https://vidyagram.com/',
           ]
         : [
             'https://appx-play.akamai.net.in/',
+            'https://parmaracademy.in/',
             'https://lbhubrwa.vercel.app/',
             'https://hranker.com/',
-            'https://vidyagram.com/',
           ];
 
       for (const candRef of fallbacks) {
@@ -871,7 +902,7 @@ app.get('/api/vd/proxy', async (req, res) => {
           }
           const q = new URLSearchParams({ url: resolved.toString() });
           if (usedRef) q.set('ref', usedRef);
-          return `/api/vd/proxy?${q.toString()}`;
+          return `/api/parmar/proxy?${q.toString()}`;
         };
 
         const rewritten = playlist

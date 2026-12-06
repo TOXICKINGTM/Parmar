@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta name="referrer" content="no-referrer">
-<title>L2R STUDY — Vidyagram Batches</title>
-<meta name="description" content="L2R STUDY Vidyagram batches, lectures and notes">
+<title>L2R STUDY — Parmar Batches</title>
+<meta name="description" content="L2R STUDY Parmar batches, lectures and notes">
 <link rel="icon" type="image/jpeg" href="https://i.ibb.co/GfN6H9cB/IMG-20261128-091909-354.jpg">
 <link rel="apple-touch-icon" href="https://i.ibb.co/GfN6H9cB/IMG-20261128-091909-354.jpg">
 <meta property="og:title" content="L2R STUDY">
-<meta property="og:description" content="L2R STUDY Vidyagram batches, lectures and notes">
+<meta property="og:description" content="L2R STUDY Parmar batches, lectures and notes">
 <meta property="og:image" content="https://i.ibb.co/GfN6H9cB/IMG-20261128-091909-354.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://i.ibb.co/GfN6H9cB/IMG-20261128-091909-354.jpg">
@@ -313,125 +313,169 @@ body.lock{overflow:hidden}
   /* ---------- State & Cache ---------- */
   let BATCHES = null;
   let BATCHES_ERR = null;
-  const FOLDER_CACHE = new Map();
+  const SUBJECT_CACHE = new Map();
+  const TOPIC_CACHE = new Map();
+  const LECTURE_CACHE = new Map();
   const CLASS_CACHE = new Map();
   const PDF_CACHE = new Map();
-  const FORCE_FOLDER_REFRESH = new Set();
+  const FORCE_SUBJECT_REFRESH = new Set();
+  const FORCE_TOPIC_REFRESH = new Set();
+  const FORCE_LECTURE_REFRESH = new Set();
   const FORCE_CLASS_REFRESH = new Set();
 
+  function toBase64Utf8(str) {
+    if (!str) return '';
+    try {
+      return btoa(unescape(encodeURIComponent(str)));
+    } catch (e) {
+      return '';
+    }
+  }
+
   function batchTitle(id) {
-    if (!BATCHES) return 'Vidyagram Batch';
+    if (!BATCHES) return 'Parmar Batch';
     const b = BATCHES.find((x) => x.id === id);
-    return b ? b.title : 'Vidyagram Batch';
+    return b ? b.title : 'Parmar Batch';
   }
 
   async function loadBatches() {
-    const res = await fetchJSON('/api/vd/batches');
+    const res = await fetchJSON('/api/parmar/batches');
     const arr = Array.isArray(res.data) ? res.data : [];
     if (!arr.length) throw new Error('Batches load nahi ho paye.');
     return arr;
   }
 
-  function folderCacheKey(courseId, pathArr) {
-    return courseId + '::' + JSON.stringify(pathArr || []);
+  async function loadSubjects(courseId, force = false) {
+    const shouldRefresh = force || FORCE_SUBJECT_REFRESH.has(courseId);
+    FORCE_SUBJECT_REFRESH.delete(courseId);
+    if (!shouldRefresh && SUBJECT_CACHE.has(courseId)) return SUBJECT_CACHE.get(courseId);
+    const qs = new URLSearchParams({ course_id: courseId });
+    if (shouldRefresh) qs.set('refresh', '1');
+    const res = await fetchJSON('/api/parmar/subjects?' + qs.toString(), {
+      headers: { 'x-device-id': getDeviceId() }
+    });
+    const raw = Array.isArray(res.data) ? res.data : [];
+    const subjects = raw
+      .filter((s) => s && (s.subjectid || s.id))
+      .map((s, idx) => ({
+        id: String(s.subjectid || s.id).trim(),
+        name: String(s.subject_name || s.course_name || s.title || s.name || 'Untitled Subject').trim(),
+        image: /^https?:\/\//i.test(String(s.subject_logo || s.subjectLogo || s.thumbnail || s.image || s.logo || '').trim())
+          ? String(s.subject_logo || s.subjectLogo || s.thumbnail || s.image || s.logo).trim()
+          : '',
+        sort: Number.isFinite(Number(s.sortingparam)) ? Number(s.sortingparam) : idx
+      }))
+      .sort((a, b) => a.sort - b.sort);
+    SUBJECT_CACHE.set(courseId, subjects);
+    return subjects;
   }
 
-  async function loadFolder(courseId, pathArr, force = false) {
-    const key = folderCacheKey(courseId, pathArr);
-    const shouldRefresh = force || FORCE_FOLDER_REFRESH.has(key);
-    FORCE_FOLDER_REFRESH.delete(key);
-    if (!shouldRefresh && FOLDER_CACHE.has(key)) return FOLDER_CACHE.get(key);
-    const qs = new URLSearchParams({ course_id: courseId });
-    if (pathArr && pathArr.length) qs.set('path', JSON.stringify(pathArr));
+  async function loadTopics(courseId, subjectId, force = false) {
+    const key = courseId + '::' + subjectId;
+    const shouldRefresh = force || FORCE_TOPIC_REFRESH.has(key);
+    FORCE_TOPIC_REFRESH.delete(key);
+    if (!shouldRefresh && TOPIC_CACHE.has(key)) return TOPIC_CACHE.get(key);
+    const qs = new URLSearchParams({ course_id: courseId, subject_id: subjectId });
     if (shouldRefresh) qs.set('refresh', '1');
-    const res = await fetchJSON('/api/vd?' + qs.toString());
-    const d = res.data || res || {};
-    const folders = (Array.isArray(d.folders) ? d.folders : [])
-      .filter((f) => f && f.name)
-      .map((f, idx) => ({
-        name: String(f.name).trim(),
-        videos: Number(f.videos) || 0,
-        pdfs: Number(f.pdfs) || 0,
-        image: /^https?:\/\//i.test(String(f.image || '').trim()) ? String(f.image).trim() : '',
-        position: Number.isFinite(Number(f.position)) ? Number(f.position) : idx
+    const res = await fetchJSON('/api/parmar/topics?' + qs.toString(), {
+      headers: { 'x-device-id': getDeviceId() }
+    });
+    const raw = Array.isArray(res.data) ? res.data : [];
+    const topics = raw
+      .filter((t) => t && (t.topicid || t.id))
+      .map((t, idx) => ({
+        id: String(t.topicid || t.id).trim(),
+        name: String(t.topic_name || t.course_name || t.title || t.name || 'Untitled Topic').trim(),
+        image: /^https?:\/\//i.test(String(t.topic_logo || t.thumbnail || t.image || t.logo || '').trim())
+          ? String(t.topic_logo || t.thumbnail || t.image || t.logo).trim()
+          : '',
+        sort: Number.isFinite(Number(t.sortingparam)) ? Number(t.sortingparam) : idx
       }))
-      .sort((a, b) => a.position - b.position);
+      .sort((a, b) => a.sort - b.sort);
+    TOPIC_CACHE.set(key, topics);
+    return topics;
+  }
 
-    const classes = (Array.isArray(d.classes) ? d.classes : [])
-      .filter((c) => c && (c.classId || c._id || c.courseClassId))
+  async function loadLectures(courseId, subjectId, topicId, force = false) {
+    const key = courseId + '::' + subjectId + '::' + topicId;
+    const shouldRefresh = force || FORCE_LECTURE_REFRESH.has(key);
+    FORCE_LECTURE_REFRESH.delete(key);
+    if (!shouldRefresh && LECTURE_CACHE.has(key)) return LECTURE_CACHE.get(key);
+    const qs = new URLSearchParams({
+      course_id: courseId,
+      subject_id: subjectId,
+      topic_id: topicId,
+      concept_id: '0'
+    });
+    if (shouldRefresh) qs.set('refresh', '1');
+    const res = await fetchJSON('/api/parmar/lectures?' + qs.toString(), {
+      headers: { 'x-device-id': getDeviceId() }
+    });
+    const raw = Array.isArray(res.data) ? res.data : [];
+    const items = raw
+      .filter((c) => c && (c.id || c.lectureid))
       .map((c, idx) => {
-        const cid = String(c.classId || c._id || c.courseClassId).trim();
-        const pdfs = (Array.isArray(c.classPdf) ? c.classPdf : [])
-          .filter((p) => p && (p.id || p._id || p.url || p.pdf_link))
-          .map((p, pidx) => ({
-            id: String(p.id || p._id || ('pdf-' + pidx)).trim(),
-            name: String(p.title || p.name || 'Class PDF').trim(),
-            url: /^https?:\/\//i.test(String(p.url || p.pdf_link || '').trim()) ? String(p.url || p.pdf_link).trim() : '',
-            size: p.asset && p.asset.sizeBytes ? p.asset.sizeBytes : (Number(p.size) || 0)
-          }));
+        const cid = String(c.id || c.lectureid).trim();
+        const thumb = /^https?:\/\//i.test(String(c.thumbnail || c.image || '').trim())
+          ? String(c.thumbnail || c.image).trim()
+          : '';
+        const isPdf =
+          c.material_type === 'PDF' ||
+          c.type === 'pdf' ||
+          thumb.includes('pdfthumbnail');
+        const directPdfUrl = [c.pdf_link, c.file_link, c.download_link]
+          .find((u) => typeof u === 'string' && /^https?:\/\//i.test(u.trim())) || '';
         return {
           id: cid,
-          title: String(c.title || 'Untitled Class').trim(),
-          teacher: String(c.teacherName || '').trim(),
+          courseId: String(c.course_id || courseId).trim(),
+          title: String(c.Title || c.title || c.lecture_name || c.topic_name || c.name || 'Untitled Lecture').trim(),
+          date: String(c.date_and_time || c.start_date || c.StartDate || c.date || '').trim(),
           duration: fmtDur(c.duration),
-          live: c.isLive === true,
-          thumb: /^https?:\/\//i.test(String(c.image || '').trim()) ? String(c.image).trim() : '',
-          directLink: /^https?:\/\//i.test(String(c.class_link || c.link || '').trim()) ? String(c.class_link || c.link).trim() : '',
+          live: c.live_status === '1' || c.isLive === true,
+          isPdf,
+          thumb,
+          ytflag: String(c.ytFlag ?? c.ytflag ?? 0),
+          folderWise: String(c.folder_wise_course ?? 0),
+          directPdfUrl: directPdfUrl.trim(),
           localMedia: c.localMedia && typeof c.localMedia === 'object' ? c.localMedia : null,
-          topic: (c.topic && c.topic.topicName) || (c.section && c.section.sectionName) || '',
-          subTopic: (c.subTopic && c.subTopic.subTopicName) || '',
-          pdfs,
-          tests: Array.isArray(c.classTest) ? c.classTest : [],
-          position: Number.isFinite(Number(c.position)) ? Number(c.position) : idx
+          position: idx
         };
-      })
-      .sort((a, b) => a.position - b.position);
-
-    const pdfs = (Array.isArray(d.pdfs) ? d.pdfs : [])
-      .filter((p) => p && (p.id || p._id || p.url || p.pdf_link))
-      .map((p, idx) => ({
-        id: String(p.id || p._id || ('pdf-' + idx)).trim(),
-        title: String(p.title || p.name || 'Untitled PDF').trim(),
-        url: /^https?:\/\//i.test(String(p.url || p.pdf_link || '').trim()) ? String(p.url || p.pdf_link).trim() : '',
-        teacher: String(p.teacherName || '').trim(),
-        size: p.asset && p.asset.sizeBytes ? p.asset.sizeBytes : (Number(p.size) || 0),
-        position: Number.isFinite(Number(p.position)) ? Number(p.position) : idx
-      }))
-      .sort((a, b) => a.position - b.position);
-
-    const out = { path: pathArr || [], folders, classes, pdfs };
-    FOLDER_CACHE.set(key, out);
-    return out;
+      });
+    LECTURE_CACHE.set(key, items);
+    return items;
   }
 
-  async function loadClassDetails(courseId, classId, force = false) {
-    const key = courseId + '::' + classId;
+  async function loadClassDetails(courseId, videoId, opts = {}, force = false) {
+    const key = courseId + '::' + videoId;
     const shouldRefresh = force || FORCE_CLASS_REFRESH.has(key);
     FORCE_CLASS_REFRESH.delete(key);
     if (!shouldRefresh && CLASS_CACHE.has(key)) return CLASS_CACHE.get(key);
-    const qs = shouldRefresh ? '?refresh=1' : '';
+    const qs = new URLSearchParams({
+      ytflag: String(opts.ytflag ?? '0'),
+      folder_wise_course: String(opts.folderWise ?? '0')
+    });
+    if (opts.expectedTitle) {
+      const b64 = toBase64Utf8(opts.expectedTitle);
+      if (b64) qs.set('expected_title', b64);
+    }
+    if (shouldRefresh) qs.set('refresh', '1');
     const raw = await fetchJSON(
-      `/api/vd/${enc(courseId)}/classes/${enc(classId)}${qs}`,
+      `/api/parmar/${enc(courseId)}/videos/${enc(videoId)}?${qs.toString()}`,
       { headers: { 'x-device-id': getDeviceId() } }
     );
     const payload = raw && raw.data !== undefined ? raw.data : raw;
     const item = Array.isArray(payload) ? payload[0] : payload;
     if (!item || typeof item !== 'object') {
-      throw new Error('Class details nahi mile.');
+      throw new Error('Lecture details nahi mile.');
     }
     CLASS_CACHE.set(key, item);
     return item;
   }
 
-  async function loadPdfUrl(courseId, pdfId) {
+  async function loadPdfUrl(courseId, pdfId, opts = {}) {
     const key = courseId + '::' + pdfId;
     if (PDF_CACHE.has(key)) return PDF_CACHE.get(key);
-    const raw = await fetchJSON(
-      `/api/vd/${enc(courseId)}/pdfs/${enc(pdfId)}`,
-      { headers: { 'x-device-id': getDeviceId() } }
-    );
-    const payload = raw && raw.data !== undefined ? raw.data : raw;
-    const item = Array.isArray(payload) ? payload[0] : payload;
+    const item = await loadClassDetails(courseId, pdfId, opts, false);
     const url =
       (item && (item.pdf_link || item.pdfUrl || item.pdf_url || item.file_url || item.fileUrl || item.signedUrl || item.downloadUrl || item.download_url || item.download_link || item.url)) ||
       '';
@@ -477,7 +521,7 @@ body.lock{overflow:hidden}
       qs.set('dl', '1');
       qs.set('name', dlName);
     }
-    return '/api/vd/proxy?' + qs.toString();
+    return '/api/parmar/proxy?' + qs.toString();
   }
 
   function normalizeClassMedia(details, folderClass) {
@@ -831,8 +875,8 @@ body.lock{overflow:hidden}
 
   function keyCardHtml() {
     return `<div class="kcard" id="keybox">
-      <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;color:var(--gold)">${ic('key', 22)}<b>Vidyagram Server Unlock Required (24h)</b></div>
-      <p>Vidyagram server is browser ke liye 1-baari verification maang raha hai. Verify karne ke baad upar video aur neeche sabhi PDFs turant chal jayenge.</p>
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;color:var(--gold)">${ic('key', 22)}<b>Parmar Server Unlock Required (24h)</b></div>
+      <p>Parmar server is browser ke liye 1-baari verification maang raha hai. Verify karne ke baad upar video aur neeche sabhi PDFs turant chal jayenge.</p>
       <div class="kacts" style="margin-bottom:12px">
         <button class="btn gold sm" id="kgen">1. Get Verification Key</button>
       </div>
@@ -860,7 +904,7 @@ body.lock{overflow:hidden}
       genBtn.disabled = true;
       genMsg.textContent = 'Link ban raha hai...';
       try {
-        const res = await fetchJSON('/api/vd/key/generate?device_id=' + enc(devId));
+        const res = await fetchJSON('/api/parmar/key/generate?device_id=' + enc(devId));
         if (!res.short_link) throw new Error('Short link nahi mila.');
         genMsg.innerHTML = `Link ready hai: <a href="${esc(res.short_link)}" target="_blank" rel="noopener" style="text-decoration:underline;color:var(--gold)">${esc(res.short_link)}</a>`;
         try {
@@ -898,7 +942,7 @@ body.lock{overflow:hidden}
       verMsg.style.color = 'var(--gold2)';
       verMsg.textContent = 'Verify ho raha hai...';
       try {
-        const res = await fetchJSON('/api/vd/key/verify', {
+        const res = await fetchJSON('/api/parmar/key/verify', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ device_id: devId, api_key: key })
@@ -933,7 +977,7 @@ body.lock{overflow:hidden}
     const img = b.banner || BRAND_IMG;
     return `<div class="bc ${tone}">
       <div class="bl"><i></i>L2R STUDY</div>
-      <img class="bimg" loading="lazy" referrerpolicy="no-referrer" src="${esc(img)}" alt="" data-orig="${esc(img)}" data-fb="${esc(BRAND_IMG)}" onerror="if(!this.dataset.px&&this.dataset.orig!==this.dataset.fb){this.dataset.px='1';this.src='/api/vd/proxy?url='+encodeURIComponent(this.dataset.orig);}else if(this.src!==this.dataset.fb){this.src=this.dataset.fb;}">
+      <img class="bimg" loading="lazy" referrerpolicy="no-referrer" src="${esc(img)}" alt="" data-orig="${esc(img)}" data-fb="${esc(BRAND_IMG)}" onerror="if(!this.dataset.px&&this.dataset.orig!==this.dataset.fb){this.dataset.px='1';this.src='/api/parmar/proxy?url='+encodeURIComponent(this.dataset.orig);}else if(this.src!==this.dataset.fb){this.src=this.dataset.fb;}">
       <h3>${esc(b.title)}</h3>
       <a class="enter" href="${href}">${PLAYF} Enter Batch</a>
     </div>`;
@@ -956,9 +1000,9 @@ body.lock{overflow:hidden}
     const err = BATCHES_ERR
       ? `<div class="warn"><b>Batches load nahi ho paaye:</b> ${esc(BATCHES_ERR.message)}<div class="row"><button class="btn sm" data-act="retryList">Retry</button></div></div>`
       : '';
-    app.innerHTML = `<div class="brandbar"><img class="logo" src="${BRAND_IMG}" alt="L2R STUDY"><b>L2R STUDY</b><span class="dot"></span><span class="sub">Vidyagram</span></div>
+    app.innerHTML = `<div class="brandbar"><img class="logo" src="${BRAND_IMG}" alt="L2R STUDY"><b>L2R STUDY</b><span class="dot"></span><span class="sub">Parmar</span></div>
       <div class="plist">
-        <div class="sin2">${ic('search')}<input id="bs" value="${esc(lq)}" placeholder="Search Vidyagram batches..." autocomplete="off"></div>
+        <div class="sin2">${ic('search')}<input id="bs" value="${esc(lq)}" placeholder="Search Parmar batches..." autocomplete="off"></div>
         ${err}
         <div id="llist">${listBody()}</div>
       </div>`;
@@ -989,30 +1033,43 @@ body.lock{overflow:hidden}
     renderList();
   }
 
-  /* ---------- Views: Batch / Nested Folders ---------- */
-  function batchHref(courseId, pathArr, tab) {
+  /* ---------- Views: Parmar Batch / Subjects / Topics / Lectures ---------- */
+  function batchHref(courseId, navState = {}, tab = 'content') {
     const qs = new URLSearchParams();
-    if (pathArr && pathArr.length) qs.set('path', JSON.stringify(pathArr));
-    if (tab && tab !== 'content') qs.set('tab', tab);
+    if (navState.subject) {
+      qs.set('subject', navState.subject);
+      if (navState.sname) qs.set('sname', navState.sname);
+    }
+    if (navState.topic) {
+      qs.set('topic', navState.topic);
+      if (navState.tname) qs.set('tname', navState.tname);
+    }
+    if (!navState.subject && !navState.topic && tab && tab !== 'content') {
+      qs.set('tab', tab);
+    }
     const s = qs.toString();
     return '#/b/' + enc(courseId) + (s ? '?' + s : '');
   }
 
-  const folderCountText = (f) => {
-    const parts = [];
-    if (f.videos) parts.push(f.videos + ' वीडियो');
-    if (f.pdfs) parts.push(f.pdfs + ' नोट्स');
-    return parts.join(' • ') || 'फ़ोल्डर';
-  };
+  function classHref(courseId, navState, c) {
+    const qs = new URLSearchParams();
+    if (navState.subject) qs.set('subject', navState.subject);
+    if (navState.sname) qs.set('sname', navState.sname);
+    if (navState.topic) qs.set('topic', navState.topic);
+    if (navState.tname) qs.set('tname', navState.tname);
+    if (c.ytflag && c.ytflag !== '0') qs.set('ytflag', c.ytflag);
+    if (c.folderWise && c.folderWise !== '0') qs.set('fw', c.folderWise);
+    const s = qs.toString();
+    return `#/b/${enc(courseId)}/c/${enc(c.id)}${s ? '?' + s : ''}`;
+  }
 
-  function lecCard(courseId, pathArr, c) {
-    const qs = pathArr && pathArr.length ? '?path=' + enc(JSON.stringify(pathArr)) : '';
-    const href = `#/b/${enc(courseId)}/c/${enc(c.id)}${qs}`;
-    const meta = [c.teacher, c.pdfs && c.pdfs.length ? c.pdfs.length + ' PDF' : ''].filter(Boolean).join(' • ');
+  function lecCard(courseId, navState, c) {
+    const href = classHref(courseId, navState, c);
+    const meta = c.date || '';
     const img = c.thumb || BRAND_IMG;
     return `<a class="lc" href="${href}">
       <span class="th">
-        <img loading="lazy" referrerpolicy="no-referrer" src="${esc(img)}" alt="" data-orig="${esc(img)}" data-fb="${esc(BRAND_IMG)}" onerror="if(!this.dataset.px&&this.dataset.orig!==this.dataset.fb){this.dataset.px='1';this.src='/api/vd/proxy?url='+encodeURIComponent(this.dataset.orig);}else if(this.src!==this.dataset.fb){this.src=this.dataset.fb;}">
+        <img loading="lazy" referrerpolicy="no-referrer" src="${esc(img)}" alt="" data-orig="${esc(img)}" data-fb="${esc(BRAND_IMG)}" onerror="if(!this.dataset.px&&this.dataset.orig!==this.dataset.fb){this.dataset.px='1';this.src='/api/parmar/proxy?url='+encodeURIComponent(this.dataset.orig);}else if(this.src!==this.dataset.fb){this.src=this.dataset.fb;}">
         <span class="pl">${PLAYF}</span>
         ${c.duration ? `<span class="dur">${esc(c.duration)}</span>` : ''}
       </span>
@@ -1024,42 +1081,44 @@ body.lock{overflow:hidden}
   }
 
   function pdfRow(courseId, p) {
-    const acts = p.url
-      ? `<a class="btn sm" href="${esc(proxyUrl(p.url))}" target="_blank" rel="noopener">Open</a>
-         <a class="btn sm ghost" href="${esc(proxyUrl(p.url, p.title + '.pdf'))}" download>${ic('dl', 14)} Download</a>`
-      : `<button class="btn sm" data-act="openPdf" data-course="${esc(courseId)}" data-pdf="${esc(p.id)}" data-name="${esc(p.title)}">Open</button>
-         <button class="btn sm ghost" data-act="dlPdf" data-course="${esc(courseId)}" data-pdf="${esc(p.id)}" data-name="${esc(p.title)}">${ic('dl', 14)} Download</button>`;
+    const acts = p.directPdfUrl
+      ? `<a class="btn sm" href="${esc(proxyUrl(p.directPdfUrl))}" target="_blank" rel="noopener">Open</a>
+         <a class="btn sm ghost" href="${esc(proxyUrl(p.directPdfUrl, p.title + '.pdf'))}" download>${ic('dl', 14)} Download</a>`
+      : `<button class="btn sm" data-act="openPdf" data-course="${esc(p.courseId || courseId)}" data-pdf="${esc(p.id)}" data-name="${esc(p.title)}" data-ytflag="${esc(p.ytflag || '0')}" data-fw="${esc(p.folderWise || '0')}">Open</button>
+         <button class="btn sm ghost" data-act="dlPdf" data-course="${esc(p.courseId || courseId)}" data-pdf="${esc(p.id)}" data-name="${esc(p.title)}" data-ytflag="${esc(p.ytflag || '0')}" data-fw="${esc(p.folderWise || '0')}">${ic('dl', 14)} Download</button>`;
     return `<div class="frow">
       <span class="ftile g">${ic('file', 20)}</span>
       <span class="ftx">
         <b>${esc(p.title)}</b>
-        <small>${esc(fmtSize(p.size) || 'PDF Document')}</small>
+        <small>${esc(p.date || 'PDF Document')}</small>
       </span>
       <div class="acts">${acts}</div>
     </div>`;
   }
 
-  async function viewBatch(courseId, pathArr, tab, force = false) {
+  function subjectRow(courseId, s) {
+    const href = batchHref(courseId, { subject: s.id, sname: s.name });
+    return `<a class="frow" href="${href}">
+      <span class="ftile">${s.image ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(s.image)}" alt="" data-orig="${esc(s.image)}" onerror="if(!this.dataset.px){this.dataset.px='1';this.src='/api/parmar/proxy?url='+encodeURIComponent(this.dataset.orig);}else{this.remove();}">` : ic('folder', 20)}</span>
+      <span class="ftx"><b>${esc(s.name)}</b><small>Subject</small></span>
+      ${ic('chevR', 18)}
+    </a>`;
+  }
+
+  async function viewBatch(courseId, navState = {}, tab = 'content', force = false) {
     const tok = ++navTok;
     if (!BATCHES) {
       loadBatches().then((b) => { BATCHES = b; }).catch(() => {});
     }
-    const backHref = pathArr.length
-      ? batchHref(courseId, pathArr.slice(0, -1), 'content')
+
+    const hasSubject = !!navState.subject;
+    const hasTopic = !!(navState.subject && navState.topic);
+    const backHref = hasTopic
+      ? batchHref(courseId, { subject: navState.subject, sname: navState.sname })
+      : hasSubject
+      ? batchHref(courseId, {})
       : '#/';
-    const cacheKey = folderCacheKey(courseId, pathArr);
-    if (force || !FOLDER_CACHE.has(cacheKey)) skeleton();
 
-    let data;
-    try {
-      data = await loadFolder(courseId, pathArr, force);
-    } catch (e) {
-      if (tok === navTok) errView(e.message, backHref);
-      return;
-    }
-    if (tok !== navTok) return;
-
-    const pageTitle = pathArr.length ? pathArr[pathArr.length - 1] : batchTitle(courseId);
     const activeTab = ['live', 'content', 'test'].includes(tab) ? tab : 'content';
     const tabs = [
       ['live', 'Live', 'radio'],
@@ -1067,68 +1126,119 @@ body.lock{overflow:hidden}
       ['test', 'Test', 'award']
     ];
 
+    let subjects = null;
+    let topics = null;
+    let lectures = null;
+    let refreshAction = '';
+
+    try {
+      if (hasTopic) {
+        const key = courseId + '::' + navState.subject + '::' + navState.topic;
+        refreshAction = 'lectures:' + key;
+        if (force || !LECTURE_CACHE.has(key)) skeleton();
+        lectures = await loadLectures(courseId, navState.subject, navState.topic, force);
+      } else if (hasSubject) {
+        const key = courseId + '::' + navState.subject;
+        refreshAction = 'topics:' + key;
+        if (force || !TOPIC_CACHE.has(key)) skeleton();
+        topics = await loadTopics(courseId, navState.subject, force);
+      } else {
+        refreshAction = 'subjects:' + courseId;
+        if (force || !SUBJECT_CACHE.has(courseId)) skeleton();
+        subjects = await loadSubjects(courseId, force);
+      }
+    } catch (e) {
+      if (tok !== navTok) return;
+      if (e.status === 511) {
+        renderKeyGate(backHref, batchTitle(courseId), () => viewBatch(courseId, navState, tab, true));
+        return;
+      }
+      errView(e.message, backHref);
+      return;
+    }
+    if (tok !== navTok) return;
+
+    const pageTitle = hasTopic
+      ? (navState.tname || 'Lectures')
+      : hasSubject
+      ? (navState.sname || 'Chapters')
+      : batchTitle(courseId);
+
     let bodyHtml = '';
-    if (pathArr.length) {
-      const crumbs = [
-        `<a href="${batchHref(courseId, [], 'content')}">Subjects</a>`,
-        ...pathArr.map((seg, i) => {
-          const isLast = i === pathArr.length - 1;
-          return isLast
-            ? `<span class="cur">${esc(seg)}</span>`
-            : `<a href="${batchHref(courseId, pathArr.slice(0, i + 1), 'content')}">${esc(seg)}</a>`;
-        })
-      ].join(' <span>›</span> ');
-      bodyHtml += `<div class="crumbs">${crumbs}</div>`;
+    if (hasSubject) {
+      const crumbs = [`<a href="${batchHref(courseId, {})}">Subjects</a>`];
+      if (hasTopic) {
+        crumbs.push(`<a href="${batchHref(courseId, { subject: navState.subject, sname: navState.sname })}">${esc(navState.sname || 'Subject')}</a>`);
+        crumbs.push(`<span class="cur">${esc(navState.tname || 'Chapter')}</span>`);
+      } else {
+        crumbs.push(`<span class="cur">${esc(navState.sname || 'Subject')}</span>`);
+      }
+      bodyHtml += `<div class="crumbs">${crumbs.join(' <span>›</span> ')}</div>`;
     }
 
-    if (activeTab === 'live') {
-      const liveRows = data.classes.filter((c) => c.live);
-      bodyHtml += liveRows.length
-        ? `<div class="rtitle">Live Classes</div>` + liveRows.map((c) => lecCard(courseId, pathArr, c)).join('')
-        : '<p class="msg">Is folder me abhi koi live lecture nahi hai.</p>';
-    } else if (activeTab === 'test') {
-      const testRows = data.classes.filter(
-        (c) => (c.tests && c.tests.length) || /test|quiz|mock/i.test(c.title)
-      );
-      bodyHtml += testRows.length
-        ? `<div class="sec blue">${ic('award', 16)}टेस्ट (${testRows.length})</div>` +
-          testRows.map((c) => lecCard(courseId, pathArr, c)).join('')
-        : '<p class="msg">अभी कोई टेस्ट उपलब्ध नहीं है</p>';
-    } else {
-      if (data.folders.length) {
+    if (hasTopic) {
+      const videoRows = lectures.filter((c) => !c.isPdf);
+      const pdfRows = lectures.filter((c) => c.isPdf);
+      if (lectures.length > 8) {
+        bodyHtml += `<div class="sin2" style="margin-top:12px">${ic('search')}<input id="cs" placeholder="Search lectures or notes..." autocomplete="off"></div>`;
+      }
+      bodyHtml += `<div id="clist">`;
+      if (videoRows.length) {
         bodyHtml +=
-          `<div class="sec amber">${ic('folder', 16)}फ़ोल्डर्स (${data.folders.length})</div>` +
-          data.folders
-            .map((f) => {
-              const nextPath = [...pathArr, f.name];
-              return `<a class="frow" href="${batchHref(courseId, nextPath, 'content')}">
-                <span class="ftile">${f.image ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(f.image)}" alt="" data-orig="${esc(f.image)}" onerror="if(!this.dataset.px){this.dataset.px='1';this.src='/api/vd/proxy?url='+encodeURIComponent(this.dataset.orig);}else{this.remove();}">` : ic('folder', 20)}</span>
-                <span class="ftx"><b>${esc(f.name)}</b><small>${esc(folderCountText(f))}</small></span>
+          `<div class="sec blue">${ic('radio', 16)}लेक्चर्स (${videoRows.length})</div>` +
+          videoRows.map((c) => lecCard(courseId, navState, c)).join('');
+      }
+      if (pdfRows.length) {
+        bodyHtml +=
+          `<div class="sec green">${ic('file', 16)}नोट्स / PDFs (${pdfRows.length})</div>` +
+          pdfRows.map((p) => pdfRow(courseId, p)).join('');
+      }
+      if (!lectures.length) {
+        bodyHtml += '<p class="msg">Is chapter me abhi koi content nahi hai.</p>';
+      }
+      bodyHtml += `</div>`;
+    } else if (hasSubject) {
+      if (topics.length) {
+        bodyHtml +=
+          `<div class="sec amber">${ic('folder', 16)}चैप्टर्स (${topics.length})</div>` +
+          topics
+            .map((t) => {
+              const href = batchHref(courseId, {
+                subject: navState.subject,
+                sname: navState.sname,
+                topic: t.id,
+                tname: t.name
+              });
+              return `<a class="frow" href="${href}">
+                <span class="ftile">${t.image ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(t.image)}" alt="" data-orig="${esc(t.image)}" onerror="if(!this.dataset.px){this.dataset.px='1';this.src='/api/parmar/proxy?url='+encodeURIComponent(this.dataset.orig);}else{this.remove();}">` : ic('folder', 20)}</span>
+                <span class="ftx"><b>${esc(t.name)}</b><small>Chapter</small></span>
                 ${ic('chevR', 18)}
               </a>`;
             })
             .join('');
+      } else {
+        bodyHtml += '<p class="msg">Is subject me abhi koi chapter nahi hai.</p>';
       }
-
-      if (data.classes.length) {
-        bodyHtml += `<div class="sec blue">${ic('radio', 16)}लेक्चर्स (${data.classes.length})</div>`;
-        if (data.classes.length > 8) {
-          bodyHtml += `<div class="sin2" style="margin-top:8px">${ic('search')}<input id="cs" placeholder="Search classes..." autocomplete="off"></div>`;
+    } else {
+      if (activeTab === 'live') {
+        const liveSubjects = subjects.filter((s) => /live/i.test(s.name));
+        bodyHtml += liveSubjects.length
+          ? `<div class="rtitle">Live Subjects</div>` + liveSubjects.map((s) => subjectRow(courseId, s)).join('')
+          : '<p class="msg">Content tab me jaake subject aur chapter kholo — saare recorded &amp; live lectures wahan milenge.</p>';
+      } else if (activeTab === 'test') {
+        const testSubjects = subjects.filter((s) => /test|mock|quiz|series/i.test(s.name));
+        bodyHtml += testSubjects.length
+          ? `<div class="sec blue">${ic('award', 16)}टेस्ट (${testSubjects.length})</div>` +
+            testSubjects.map((s) => subjectRow(courseId, s)).join('')
+          : '<p class="msg">अभी कोई टेस्ट उपलब्ध नहीं है</p>';
+      } else {
+        if (subjects.length) {
+          bodyHtml +=
+            `<div class="sec amber">${ic('folder', 16)}सब्जेक्ट्स (${subjects.length})</div>` +
+            subjects.map((s) => subjectRow(courseId, s)).join('');
+        } else {
+          bodyHtml += '<p class="msg">Is batch me abhi koi subject nahi hai.</p>';
         }
-        bodyHtml += `<div id="clist">${data.classes.map((c) => lecCard(courseId, pathArr, c)).join('')}</div>`;
-      }
-
-      if (data.pdfs.length) {
-        bodyHtml +=
-          `<div class="sec green">${ic('file', 16)}नोट्स / PDFs (${data.pdfs.length})</div>` +
-          data.pdfs.map((p) => pdfRow(courseId, p)).join('');
-      }
-
-      if (!data.folders.length && !data.classes.length && !data.pdfs.length) {
-        bodyHtml += '<p class="msg">Is folder me abhi koi content nahi hai.</p>';
-      }
-
-      if (!pathArr.length) {
         bodyHtml +=
           `<div class="sec blue">${ic('ext', 16)}उपयोगी लिंक्स (${LINKS.length})</div>` +
           LINKS.map(
@@ -1140,59 +1250,88 @@ body.lock{overflow:hidden}
       }
     }
 
-    const segHtml = !pathArr.length
+    const segHtml = !hasSubject
       ? `<div class="seg">${tabs
           .map(
             (t) =>
-              `<a class="${t[0]} ${t[0] === activeTab ? 'on' : ''}" href="${batchHref(courseId, [], t[0])}">${ic(t[2], 17)}${t[1]}</a>`
+              `<a class="${t[0]} ${t[0] === activeTab ? 'on' : ''}" href="${batchHref(courseId, {}, t[0])}">${ic(t[2], 17)}${t[1]}</a>`
           )
           .join('')}</div>`
       : '';
 
     app.innerHTML =
-      hdr(backHref, pageTitle, 'folder:' + cacheKey) +
+      hdr(backHref, pageTitle, refreshAction) +
       segHtml +
       `<div class="pbody">${bodyHtml}</div>`;
 
     const cs = $('#cs');
-    if (cs) {
+    if (cs && lectures) {
       cs.addEventListener('input', (e) => {
         const q = e.target.value.trim().toLowerCase();
         const filtered = q
-          ? data.classes.filter((c) => (c.title + ' ' + c.teacher).toLowerCase().includes(q))
-          : data.classes;
+          ? lectures.filter((c) => (c.title + ' ' + c.date).toLowerCase().includes(q))
+          : lectures;
+        const vRows = filtered.filter((c) => !c.isPdf);
+        const pRows = filtered.filter((c) => c.isPdf);
+        let html = '';
+        if (vRows.length) {
+          html +=
+            `<div class="sec blue">${ic('radio', 16)}लेक्चर्स (${vRows.length})</div>` +
+            vRows.map((c) => lecCard(courseId, navState, c)).join('');
+        }
+        if (pRows.length) {
+          html +=
+            `<div class="sec green">${ic('file', 16)}नोट्स / PDFs (${pRows.length})</div>` +
+            pRows.map((p) => pdfRow(courseId, p)).join('');
+        }
         const cl = $('#clist');
-        if (cl) cl.innerHTML = filtered.map((c) => lecCard(courseId, pathArr, c)).join('') || '<p class="msg">Kuch nahi mila.</p>';
+        if (cl) cl.innerHTML = html || '<p class="msg">Kuch nahi mila.</p>';
       });
     }
   }
 
   /* ---------- Views: Class / Lecture Player ---------- */
-  async function viewClass(courseId, classId, pathArr) {
+  async function viewClass(courseId, videoId, navState = {}) {
     const tok = ++navTok;
-    const backHref = batchHref(courseId, pathArr, 'content');
+    const backHref = navState.subject && navState.topic
+      ? batchHref(courseId, {
+          subject: navState.subject,
+          sname: navState.sname,
+          topic: navState.topic,
+          tname: navState.tname
+        })
+      : batchHref(courseId, {});
     skeleton();
 
-    let folderData = null;
-    try {
-      folderData = await loadFolder(courseId, pathArr);
-    } catch (e) {}
+    let sib = [];
+    if (navState.subject && navState.topic) {
+      try {
+        const allItems = await loadLectures(courseId, navState.subject, navState.topic);
+        sib = allItems.filter((x) => !x.isPdf);
+      } catch (e) {}
+    }
 
-    const sib = folderData ? folderData.classes : [];
-    const folderClass = sib.find((x) => x.id === classId) || null;
+    const folderClass = sib.find((x) => x.id === videoId) || null;
     const idx = folderClass ? sib.indexOf(folderClass) : -1;
 
-    const classKey = courseId + '::' + classId;
+    const classKey = courseId + '::' + videoId;
     const isForcedClass = FORCE_CLASS_REFRESH.has(classKey);
     let details = {};
     let needsKey = false;
     if (!isForcedClass && folderClass && folderClass.localMedia) {
       details = folderClass.localMedia;
-    } else if (!isForcedClass && folderClass && folderClass.directLink) {
-      details = { Title: folderClass.title, download_link: folderClass.directLink };
     } else {
       try {
-        details = await loadClassDetails(courseId, classId, isForcedClass);
+        details = await loadClassDetails(
+          (folderClass && folderClass.courseId) || courseId,
+          videoId,
+          {
+            ytflag: (folderClass && folderClass.ytflag) || navState.ytflag || '0',
+            folderWise: (folderClass && folderClass.folderWise) || navState.folderWise || '0',
+            expectedTitle: (folderClass && folderClass.title) || ''
+          },
+          isForcedClass
+        );
       } catch (e) {
         if (tok !== navTok) return;
         if (e.status === 511) {
@@ -1261,20 +1400,14 @@ body.lock{overflow:hidden}
     const rawThumb = (folderClass && folderClass.thumb) || '';
     const thumb = rawThumb ? proxyUrl(rawThumb) : BRAND_IMG;
     const tags = [
-      pathArr[pathArr.length - 1],
-      folderClass && folderClass.teacher,
+      navState.tname,
+      folderClass && folderClass.date,
       folderClass && folderClass.duration,
       folderClass && folderClass.live ? 'LIVE' : ''
     ].filter(Boolean);
 
-    const prevHref =
-      idx > 0
-        ? `#/b/${enc(courseId)}/c/${enc(sib[idx - 1].id)}${pathArr.length ? '?path=' + enc(JSON.stringify(pathArr)) : ''}`
-        : '';
-    const nextHref =
-      idx >= 0 && idx < sib.length - 1
-        ? `#/b/${enc(courseId)}/c/${enc(sib[idx + 1].id)}${pathArr.length ? '?path=' + enc(JSON.stringify(pathArr)) : ''}`
-        : '';
+    const prevHref = idx > 0 ? classHref(courseId, navState, sib[idx - 1]) : '';
+    const nextHref = idx >= 0 && idx < sib.length - 1 ? classHref(courseId, navState, sib[idx + 1]) : '';
 
     const notesCount = media.directPdfs.length + media.folderPdfs.length;
     let notesHtml = '';
@@ -1285,7 +1418,7 @@ body.lock{overflow:hidden}
           (p) => `<div class="lrow">
             <div class="lt">${ic('file', 22)}<div><span>${esc(p.name)}</span></div></div>
             <div class="acts">
-              <a class="btn sm" href="${esc(p.url)}" target="_blank" rel="noopener">Open</a>
+              <a class="btn sm" href="${esc(proxyUrl(p.url))}" target="_blank" rel="noopener">Open</a>
               <a class="btn sm ghost" href="${esc(proxyUrl(p.url, p.name + '.pdf'))}" download>${ic('dl', 14)} Download</a>
             </div>
           </div>`
@@ -1364,7 +1497,7 @@ body.lock{overflow:hidden}
     }
 
     app.innerHTML =
-      hdr(backHref, pathArr[pathArr.length - 1] || batchTitle(courseId), 'class:' + courseId + '::' + classId) +
+      hdr(backHref, navState.tname || batchTitle(courseId), 'class:' + courseId + '::' + videoId) +
       `<div class="page">
         ${playerHtml}
         <div class="ctitle">${esc(media.title)}</div>
@@ -1379,7 +1512,7 @@ body.lock{overflow:hidden}
       </div>`;
 
     if (needsKey) {
-      bindKeyCard(() => viewClass(courseId, classId, pathArr));
+      bindKeyCard(() => viewClass(courseId, videoId, navState));
     } else if (hasV) {
       setupFs();
       startSrc(0, 0);
@@ -1389,16 +1522,6 @@ body.lock{overflow:hidden}
   /* ---------- Router ---------- */
   let curHash = null;
   const scrollMap = {};
-
-  function parsePathParam(raw) {
-    if (!raw) return [];
-    try {
-      const arr = JSON.parse(raw);
-      return Array.isArray(arr) ? arr.map(String).filter(Boolean) : [];
-    } catch (e) {
-      return [String(raw)];
-    }
-  }
 
   function route() {
     if (curHash !== null) scrollMap[curHash] = window.scrollY || 0;
@@ -1414,11 +1537,18 @@ body.lock{overflow:hidden}
     const q = new URLSearchParams(qs);
     let p;
     if (seg[0] === 'b' && seg[1]) {
-      const pathArr = parsePathParam(q.get('path'));
+      const navState = {
+        subject: q.get('subject') || '',
+        sname: q.get('sname') || '',
+        topic: q.get('topic') || '',
+        tname: q.get('tname') || '',
+        ytflag: q.get('ytflag') || '0',
+        folderWise: q.get('fw') || '0'
+      };
       if (seg[2] === 'c' && seg[3]) {
-        p = viewClass(seg[1], seg[3], pathArr);
+        p = viewClass(seg[1], seg[3], navState);
       } else {
-        p = viewBatch(seg[1], pathArr, q.get('tab') || 'content');
+        p = viewBatch(seg[1], navState, q.get('tab') || 'content');
       }
     } else {
       p = viewList();
@@ -1435,11 +1565,16 @@ body.lock{overflow:hidden}
     const courseId = btn.dataset.course;
     const pdfId = btn.dataset.pdf;
     const name = (btn.dataset.name || 'notes') + '.pdf';
+    const opts = {
+      ytflag: btn.dataset.ytflag || '0',
+      folderWise: btn.dataset.fw || '0',
+      expectedTitle: btn.dataset.name || ''
+    };
     const origText = btn.innerHTML;
     btn.disabled = true;
     btn.textContent = 'Loading...';
     try {
-      const pdfUrl = await loadPdfUrl(courseId, pdfId);
+      const pdfUrl = await loadPdfUrl(courseId, pdfId, opts);
       const finalUrl = isDownload ? proxyUrl(pdfUrl, name) : proxyUrl(pdfUrl);
       const a = document.createElement('a');
       a.href = finalUrl;
@@ -1456,7 +1591,7 @@ body.lock{overflow:hidden}
         const kb = $('#keybox');
         if (kb) {
           kb.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          toast('Vidyagram server ke liye pehle upar 1-baari key verify karein.');
+          toast('Parmar server ke liye pehle upar 1-baari key verify karein.');
         } else {
           renderKeyGate(location.hash || '#/', btn.dataset.name || 'PDF', () => {
             route();
@@ -1498,10 +1633,20 @@ body.lock{overflow:hidden}
       viewList();
     },
     refresh: (val) => {
-      if (val && val.startsWith('folder:')) {
-        const fk = val.slice(7);
-        FOLDER_CACHE.delete(fk);
-        FORCE_FOLDER_REFRESH.add(fk);
+      if (val && val.startsWith('subjects:')) {
+        const sk = val.slice(9);
+        SUBJECT_CACHE.delete(sk);
+        FORCE_SUBJECT_REFRESH.add(sk);
+      }
+      if (val && val.startsWith('topics:')) {
+        const tk = val.slice(7);
+        TOPIC_CACHE.delete(tk);
+        FORCE_TOPIC_REFRESH.add(tk);
+      }
+      if (val && val.startsWith('lectures:')) {
+        const lk = val.slice(9);
+        LECTURE_CACHE.delete(lk);
+        FORCE_LECTURE_REFRESH.add(lk);
       }
       if (val && val.startsWith('class:')) {
         const ck = val.slice(6);
@@ -1558,7 +1703,7 @@ body.lock{overflow:hidden}
   })();
 
   /* ---------- Boot ---------- */
-  fetchJSON('/api/vd/key/status?device_id=' + enc(getDeviceId()))
+  fetchJSON('/api/parmar/key/status?device_id=' + enc(getDeviceId()))
     .then((res) => {
       if (res && res.verified && res.device_id) setDeviceId(res.device_id);
     })
